@@ -1,5 +1,3 @@
-# Managed by Snapshot. Unknown edits are never overwritten automatically.
-# snapshot-workflow-version: snapshot-v0.2.1-node24
 name: Snapshot — build & publish
 on:
   push:
@@ -12,17 +10,15 @@ on:
         default: false
 permissions:
   contents: read
-  id-token: write
-  attestations: write
 concurrency:
   group: snapshot-${{ github.ref }}
   cancel-in-progress: true
 env:
   # Immutable audited inputs for the free-tier test. Upgrade deliberately.
-  SNAPSHOT_WT_REF: cadb908093efee3b08a065f50930d3337916391d # WasmTarget main (2026-07-14)
-  SNAPSHOT_ENGINE_REF: 6d8157ae00ece37d64d65ed11baa7a07edfc1b08 # Snapshot.jl v0.2.1 (bundled Node 24 verifier)
-  SNAPSHOT_EXPORT_SHA256: dfa9b03bd1099e86a9ee00c02495e3e7a86cac2a0ad3115045e8e869aa9fe1e4
-  SNAPSHOT_COLLECTION_SHA256: d51830bd0932e21503f5dba9418649ac74e5b3e7148153f49a0c302ee4d428bc
+  SNAPSHOT_WT_REF: 1260e2297ec932f63bfa535492d17da1c8c87e98 # WasmTarget v0.8.0 main
+  SNAPSHOT_ENGINE_REF: a3a54ee10cc1b24d8d4d5020c8b16002f99316fc # Snapshot.jl v0.3.2 main
+  SNAPSHOT_EXPORT_SHA256: 6aa9e12ac846ac59125d2454a785cff284a0ee005789f1316c8c3676e60d5f7d
+  SNAPSHOT_COLLECTION_SHA256: d7afaaa93861fe81335d53a5f66c4fccc8dbc33534028603cd53cf24977bb36c
   SNAPSHOT_UPLOAD_SHA256: 318bbffce0d18336b1e172963fa7feeb12b648cd1be37a46ca2d6f95213dc4c7
   BINARYEN_VERSION: version_125
   WASMTOOLS_VERSION: 1.244.0
@@ -57,6 +53,7 @@ jobs:
   discover:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[snapshot workflow update]')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       kind: ${{ steps.d.outputs.kind }}
       matrix: ${{ steps.d.outputs.matrix }}
@@ -167,19 +164,26 @@ jobs:
           echo "${SNAPSHOT_COLLECTION_SHA256}  collection.jl" | sha256sum -c -
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Export ${{ matrix.nb.slug }}
-        run: julia --project=Snapshot.jl export.jl one repo _stage "${{ matrix.nb.slug }}" "${{ matrix.nb.notebook }}"
+        env:
+          NB_SLUG: ${{ matrix.nb.slug }}
+          NB_PATH: ${{ matrix.nb.notebook }}
+        run: julia --project=Snapshot.jl export.jl one repo _stage "$NB_SLUG" "$NB_PATH"
       - name: Cache status
+        env:
+          NB_SLUG: ${{ matrix.nb.slug }}
+          NB_CACHE: ${{ matrix.nb.cache }}
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit || 'false' }}
+          FORCE_RUN: ${{ inputs.force || 'false' }}
         run: |
-          hit="${{ steps.cache.outputs.cache-hit || 'false' }}"
           why=""
-          [ "${{ matrix.nb.cache }}" = "false" ] && why=" (snapshot.toml cache=false)"
-          [ "${{ inputs.force }}" = "true" ] && why=" (forced re-export)"
-          if [ "$hit" = "true" ]; then
-            echo "♻️  \`${{ matrix.nb.slug }}\` — unchanged, reused cached export" >> "$GITHUB_STEP_SUMMARY"
+          [ "$NB_CACHE" = "false" ] && why=" (snapshot.toml cache=false)"
+          [ "$FORCE_RUN" = "true" ] && why=" (forced re-export)"
+          if [ "$CACHE_HIT" = "true" ]; then
+            printf '♻️  `%s` — unchanged, reused cached export\n' "$NB_SLUG" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "🔨 \`${{ matrix.nb.slug }}\` — exported$why" >> "$GITHUB_STEP_SUMMARY"
+            printf '🔨 `%s` — exported%s\n' "$NB_SLUG" "$why" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "${{ matrix.nb.slug }} cache-hit=$hit$why"
+          printf '%s cache-hit=%s%s\n' "$NB_SLUG" "$CACHE_HIT" "$why"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nb-${{ matrix.nb.slug }}
@@ -191,6 +195,11 @@ jobs:
     needs: [discover, export]
     if: needs.discover.outputs.kind == 'collection' && needs.discover.outputs.has_notebooks == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: repo }
@@ -253,6 +262,10 @@ jobs:
     if: needs.discover.outputs.kind == 'app'
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { path: repo }
